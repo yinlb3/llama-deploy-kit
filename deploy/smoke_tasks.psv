@@ -1,0 +1,11 @@
+id|max_tokens|match|pattern|prompt
+exact_ok|32|equals|OK|Reply with exactly: OK
+arithmetic|32|contains|42|What is 17 + 25? Reply with only the number.
+france_capital|32|contains|Paris|What is the capital of France? Reply with only the city name.
+largest_planet|32|contains|Jupiter|What is the largest planet in our solar system? Reply with only the planet name.
+odd_even|32|contains|odd|Is 15 odd or even? Reply with only one word.
+multiply|32|contains|144|What is 12 times 12? Reply with only the number.
+opposite_hot|32|contains|cold|What is the opposite of hot? Reply with only one word.
+next_day|32|contains|Tuesday|What day comes after Monday? Reply with only the day name.
+letters_cat|32|contains|3|How many letters are in the word cat? Reply with only the number.
+simple_code|256|contains|def add|Write a Python function named add(a, b) that returns a + b. Output only the code.

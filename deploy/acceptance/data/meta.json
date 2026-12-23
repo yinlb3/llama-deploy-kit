@@ -1,0 +1,10 @@
+{
+  "name": "GSM8K test split (first 30 rows)",
+  "source": "https://raw.githubusercontent.com/openai/grade-school-math/master/grade_school_math/data/test.jsonl",
+  "upstream_repo": "openai/grade-school-math",
+  "total_rows_in_source": 1319,
+  "selected_rows": 30,
+  "selection": "first 30 rows of the public test.jsonl, in file order",
+  "fetched_at_utc": "2026-12-21T15:20:15Z",
+  "note": "Subset for a preliminary deployment quality baseline; not a full benchmark score."
+}

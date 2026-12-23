@@ -1,0 +1,15 @@
+* text=auto
+
+*.sh text eol=lf
+*.go text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.tsv text eol=lf
+*.psv text eol=lf
+
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+
+*.exe binary
+*.gguf binary
+deploy/bin/llm-tool-* binary

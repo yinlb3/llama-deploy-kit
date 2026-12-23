@@ -1,0 +1,6 @@
+platform	component	url	size	sha256	dest
+windows-x64-cuda	llama	https://github.com/ggml-org/llama.cpp/releases/download/b13415/llama-b13415-bin-win-cuda-12.4-x64.zip	390149440	5190beb361986b9e40ec4c8d70773407e07f3fd0bd82ba875939f5ff2416ce71	runtime/windows-x64-cuda
+windows-x64-cuda	cudart	https://github.com/ggml-org/llama.cpp/releases/download/b13415/cudart-llama-bin-win-cuda-12.4-x64.zip	391443627	8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6	runtime/windows-x64-cuda
+linux-x64-cuda	llama	https://github.com/ggml-org/llama.cpp/releases/download/b13415/llama-b13415-bin-ubuntu-cuda-12.8-x64.tar.gz	243025766	b971009a1ee62e4a4303ee72063dd607a5eb2a887dc6f6241877d80fabf97eaf	runtime/linux-x64-cuda
+linux-x64-cuda	cudart	https://github.com/ggml-org/llama.cpp/releases/download/b13415/cudart-llama-b13415-bin-ubuntu-cuda-12.8-x64.tar.gz	594379719	f0dd82ea23ea30bd306b63d9737d957851c75e9a22cff3e6cfe749eec460f34f	runtime/linux-x64-cuda
+macos-arm64	llama	https://github.com/ggml-org/llama.cpp/releases/download/b13415/llama-b13415-bin-macos-arm64.tar.gz	17755973	a88a0961c63dd50c2f27b09df004989fd229385ebbdd360457e0a105658ba90b	runtime/macos-arm64

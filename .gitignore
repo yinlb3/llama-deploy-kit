@@ -1,0 +1,66 @@
+# Large local model weights and tool caches
+models/
+cache/
+logs/
+
+# Local backups and cross-session notes (never commit)
+.handoff-backup/
+CONTEXT.md
+
+# Build artifacts and temporary outputs
+build/
+dist/
+deploy/bin/
+/runtime/
+deploy/runtime/
+output/
+tmp/
+temp/
+*.log
+*.tmp
+*.bak
+
+# Runtime-generated local state
+deploy/out/
+deploy/baselines/
+deploy/acceptance/runs/
+deploy/acceptance/assess-*.json
+deploy/acceptance/assess-*.md
+!/deploy/acceptance/ACCEPTANCE_cn.md
+deploy/acceptance/matrix-summary.json
+deploy/state.json
+config/service_interface.json
+
+# Legacy certificate tool kept locally, not distributed
+deploy/install-cert.ps1
+*.cer
+
+# Python / Node caches and environments
+__pycache__/
+*.py[cod]
+*.egg-info/
+venv/
+.venv/
+node_modules/
+npm-debug.log*
+.npm/
+
+# Office and PDF documents (never commit)
+*.doc
+*.docx
+*.xls
+*.xlsx
+*.ppt
+*.pptx
+*.pdf
+
+# IDE, editor, and agent client directories
+.vscode/
+.idea/
+.kimi/
+.claude/
+*.swp
+
+# OS files
+.DS_Store
+Thumbs.db

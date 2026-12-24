@@ -523,7 +523,9 @@ ensure_runtime() {
         [ "$_p" = "$_platform" ] || continue
         _base=$(basename "$_url")
         case "$_base" in *.tar.gz) ;; *) continue ;; esac
-        _tmp="${TMPDIR:-/tmp}/${_base}.$$.part"
+        # Fixed .part path next to the target enables cross-process resume via curl -C -.
+        # Keep .part on incomplete download; delete only after full download (extracted or corrupt).
+        _tmp="$_dest/${_base}.part"
         if download_file "$_url" "$_tmp" >&2; then
             _ok=1
             if [ -n "$_sz" ] && [ "$(file_size_bytes "$_tmp")" != "$_sz" ]; then _ok=0; fi
@@ -536,8 +538,8 @@ ensure_runtime() {
             else
                 echo "  $(t verify_fail "$_base")" >&2
             fi
+            rm -f "$_tmp"
         fi
-        rm -f "$_tmp"
     done < "$CATALOG_RUNTIME"
     find_local_runtime ""
 }
@@ -576,17 +578,19 @@ ensure_model() {
         if [ -z "$_repo" ]; then echo "  $(t download_fail 'no repo')" >&2; echo ""; return 1; fi
         _dl_target="$_local"
     fi
-    _tmp="${TMPDIR:-/tmp}/${_name}.$$.part"
+    _tmp="${_dl_target}.part"
     for _hf in $HF_HOSTS; do
         _url="$_hf/$_repo/resolve/main/$_file"
         echo "  $(t download_progress "$_name")" >&2
-        if download_file "$_url" "$_tmp" >&2 && test_gguf "$_tmp" "$_sizemb"; then
-            mv -f "$_tmp" "$_dl_target"
-            echo "  $(t download_done "$_dl_target")" >&2
-            echo "$_dl_target"; return 0
+        if download_file "$_url" "$_tmp" >&2; then
+            if test_gguf "$_tmp" "$_sizemb"; then
+                mv -f "$_tmp" "$_dl_target"
+                echo "  $(t download_done "$_dl_target")" >&2
+                echo "$_dl_target"; return 0
+            fi
+            rm -f "$_tmp"
         fi
     done
-    rm -f "$_tmp"
     echo "  $(t download_fail "$_name")" >&2
     echo ""
     return 1

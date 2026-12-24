@@ -18,6 +18,7 @@ tmp/
 temp/
 *.log
 *.tmp
+*.part
 *.bak
 
 # Runtime-generated local state

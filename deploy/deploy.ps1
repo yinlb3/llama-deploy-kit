@@ -725,39 +725,41 @@ function Ensure-Runtime {
     Write-Host ('  ' + (T 'runtime_download')) -ForegroundColor Cyan
     $dest = Join-Path $Root $llama.Dest
     [System.IO.Directory]::CreateDirectory($dest) | Out-Null
-    $zip = Join-Path $env:TEMP ((Split-Path -Leaf $llama.Url) + '.' + $PID + '.part')
-    try {
-        if (-not (Download-File $llama.Url $zip)) { Write-Host ('  ' + (T 'download_fail' $llama.Url)); return $null }
-        if ($llama.Size -gt 0 -and ([long]((Get-Item -LiteralPath $zip).Length) - $llama.Size) -ne 0) {
-            Write-Host ('  ' + (T 'verify_fail' $zip)) -ForegroundColor Yellow; return $null
-        }
-        if ($llama.Sha256) {
-            $h = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-            if ($h -ne $llama.Sha256) { Write-Host ('  ' + (T 'verify_fail' $zip)) -ForegroundColor Yellow; return $null }
-        }
-        Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
-
-        $cuda = $rows | Where-Object { $_.Component -eq 'cudart' -and $_.Platform -eq 'windows-x64-cuda' } | Select-Object -First 1
-        if ($cuda) {
-            $zip2 = Join-Path $env:TEMP ((Split-Path -Leaf $cuda.Url) + '.' + $PID + '.part')
-            try {
-                if (Download-File $cuda.Url $zip2) {
-                    $ok = $true
-                    if ($cuda.Size -gt 0 -and ([long]((Get-Item -LiteralPath $zip2).Length) - $cuda.Size) -ne 0) { $ok = $false }
-                    if ($cuda.Sha256) { $ok = $ok -and ((Get-FileHash -LiteralPath $zip2 -Algorithm SHA256).Hash -eq $cuda.Sha256) }
-                    if ($ok) { Expand-Archive -LiteralPath $zip2 -DestinationPath $dest -Force }
-                    else { Write-Host ('  ' + (T 'verify_fail' $zip2)) -ForegroundColor Yellow }
-                }
-            } finally {
-                if (Test-Path -LiteralPath $zip2) { Remove-Item -LiteralPath $zip2 -Force -ErrorAction SilentlyContinue }
-            }
-        }
-        $exe = Find-LocalRuntime ''
-        if (-not $exe) { $exe = (Get-ChildItem -LiteralPath $dest -Recurse -Filter 'llama-server.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
-        return $exe
-    } finally {
-        if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue }
+    # Fixed .part path next to the target enables cross-process resume via curl -C -.
+    # Keep .part on incomplete download; delete only after successful extract or failed integrity check.
+    $zip = Join-Path $dest ((Split-Path -Leaf $llama.Url) + '.part')
+    if (-not (Download-File $llama.Url $zip)) { Write-Host ('  ' + (T 'download_fail' $llama.Url)); return $null }
+    if ($llama.Size -gt 0 -and ([long]((Get-Item -LiteralPath $zip).Length) - $llama.Size) -ne 0) {
+        Write-Host ('  ' + (T 'verify_fail' $zip)) -ForegroundColor Yellow
+        Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+        return $null
     }
+    if ($llama.Sha256) {
+        $h = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+        if ($h -ne $llama.Sha256) {
+            Write-Host ('  ' + (T 'verify_fail' $zip)) -ForegroundColor Yellow
+            Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+            return $null
+        }
+    }
+    Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
+    Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+
+    $cuda = $rows | Where-Object { $_.Component -eq 'cudart' -and $_.Platform -eq 'windows-x64-cuda' } | Select-Object -First 1
+    if ($cuda) {
+        $zip2 = Join-Path $dest ((Split-Path -Leaf $cuda.Url) + '.part')
+        if (Download-File $cuda.Url $zip2) {
+            $ok = $true
+            if ($cuda.Size -gt 0 -and ([long]((Get-Item -LiteralPath $zip2).Length) - $cuda.Size) -ne 0) { $ok = $false }
+            if ($cuda.Sha256) { $ok = $ok -and ((Get-FileHash -LiteralPath $zip2 -Algorithm SHA256).Hash -eq $cuda.Sha256) }
+            if ($ok) { Expand-Archive -LiteralPath $zip2 -DestinationPath $dest -Force }
+            else { Write-Host ('  ' + (T 'verify_fail' $zip2)) -ForegroundColor Yellow }
+            Remove-Item -LiteralPath $zip2 -Force -ErrorAction SilentlyContinue
+        }
+    }
+    $exe = Find-LocalRuntime ''
+    if (-not $exe) { $exe = (Get-ChildItem -LiteralPath $dest -Recurse -Filter 'llama-server.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
+    return $exe
 }
 
 function Ensure-Model {
@@ -780,21 +782,18 @@ function Ensure-Model {
         $alt = Join-Path $ModelsDir ($Name + '.catalog')
         if (Test-GgufFile $alt $SizeMB) { Write-Host ('  ' + (T 'download_done' $alt)) -ForegroundColor Green; return $alt }
         $urlFile = [uri]::EscapeDataString($File)
+        $tmp = $alt + '.part'
         foreach ($hf in $HfHosts) {
             $url = "$hf/$Repo/resolve/main/$urlFile"
-            $tmp = Join-Path $env:TEMP ($Name + '.' + $PID + '.part')
-            try {
-                Write-Host ('  ' + (T 'download_progress' $Name)) -ForegroundColor Cyan
-                if (Download-File $url $tmp) {
-                    if (Test-GgufFile $tmp $SizeMB) {
-                        Move-Item -LiteralPath $tmp -Destination $alt -Force
-                        Write-Host ('  ' + (T 'download_done' $alt)) -ForegroundColor Green
-                        return $alt
-                    }
-                    Write-Host ('  ' + (T 'verify_fail' $Name)) -ForegroundColor Yellow
+            Write-Host ('  ' + (T 'download_progress' $Name)) -ForegroundColor Cyan
+            if (Download-File $url $tmp) {
+                if (Test-GgufFile $tmp $SizeMB) {
+                    Move-Item -LiteralPath $tmp -Destination $alt -Force
+                    Write-Host ('  ' + (T 'download_done' $alt)) -ForegroundColor Green
+                    return $alt
                 }
-            } finally {
-                if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+                Write-Host ('  ' + (T 'verify_fail' $Name)) -ForegroundColor Yellow
+                Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
             }
         }
         Write-Host ('  ' + (T 'download_fail' $Name)) -ForegroundColor Yellow
@@ -803,21 +802,18 @@ function Ensure-Model {
 
     if (-not $Repo) { Write-Host ('  ' + (T 'download_fail' 'no repo')); return '' }
     $urlFile = [uri]::EscapeDataString($File)
+    $tmp = $local + '.part'
     foreach ($hf in $HfHosts) {
         $url = "$hf/$Repo/resolve/main/$urlFile"
-        $tmp = Join-Path $env:TEMP ($Name + '.' + $PID + '.part')
-        try {
-            Write-Host ('  ' + (T 'download_progress' $Name)) -ForegroundColor Cyan
-            if (Download-File $url $tmp) {
-                if (Test-GgufFile $tmp $SizeMB) {
-                    Move-Item -LiteralPath $tmp -Destination $local -Force
-                    Write-Host ('  ' + (T 'download_done' $local)) -ForegroundColor Green
-                    return $local
-                }
-                Write-Host ('  ' + (T 'verify_fail' $Name)) -ForegroundColor Yellow
+        Write-Host ('  ' + (T 'download_progress' $Name)) -ForegroundColor Cyan
+        if (Download-File $url $tmp) {
+            if (Test-GgufFile $tmp $SizeMB) {
+                Move-Item -LiteralPath $tmp -Destination $local -Force
+                Write-Host ('  ' + (T 'download_done' $local)) -ForegroundColor Green
+                return $local
             }
-        } finally {
-            if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+            Write-Host ('  ' + (T 'verify_fail' $Name)) -ForegroundColor Yellow
+            Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
         }
     }
     Write-Host ('  ' + (T 'download_fail' $Name)) -ForegroundColor Yellow

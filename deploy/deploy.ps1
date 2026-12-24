@@ -227,7 +227,9 @@ $script:Str = @{
         model_missing_hint='模型未在本地找到；在线模式请先下载到：{0}'
         deployed='[已部署]'; toolchain_skip='使用预编译二进制，跳过编译工具检查：{0}'; custom_select='选择'
         offline_package='离线部署包（选择含 runtime/ 与 models/ 的目录）'; offline_package_prompt='部署包目录'
-        runtime_title='运行时准备'; runtime_found='找到运行时：{0}'; runtime_download='未找到运行时，正在下载预编译包...'
+        runtime_title='准备推理运行时'; runtime_found='找到运行时：{0}'
+        runtime_engine='  引擎：llama.cpp {0}（Windows x64 · CUDA 12.4）'; runtime_source='  来源：{0}'; runtime_dir='  目录：{0}'
+        runtime_files='  文件：{0} 个压缩包，共约 {1} MB（校验 SHA-256）'; runtime_pkg='  [{0}/{1}] 正在下载 {2} ({3} MB)'
         download_progress='正在下载 {0} ...'; download_done='下载完成并通过校验：{0}'; download_fail='下载失败：{0}（请检查网络或代理）'
         verify_fail='校验失败：{0}（文件损坏、哈希不匹配或非 GGUF）'
         status_title='服务状态'; status_none='当前没有已部署的服务'
@@ -266,7 +268,9 @@ $script:Str = @{
         model_missing_hint='Model not found locally; in online mode download it first to: {0}'
         deployed='[deployed]'; toolchain_skip='Prebuilt binary in use, toolchain check skipped: {0}'; custom_select='Select'
         offline_package='Offline package (a dir with runtime/ and models/)'; offline_package_prompt='Package directory'
-        runtime_title='Runtime'; runtime_found='Runtime found: {0}'; runtime_download='Runtime not found, downloading prebuilt...'
+        runtime_title='Prepare inference runtime'; runtime_found='Runtime found: {0}'
+        runtime_engine='  Engine: llama.cpp {0} (Windows x64, CUDA 12.4)'; runtime_source='  Source: {0}'; runtime_dir='  Target: {0}'
+        runtime_files='  Files: {0} archives, ~{1} MB total (SHA-256 verified)'; runtime_pkg='  [{0}/{1}] Downloading {2} ({3} MB)'
         download_progress='Downloading {0} ...'; download_done='Downloaded and verified: {0}'; download_fail='Download failed: {0} (check network/proxy)'
         verify_fail='Verify failed: {0} (corrupt, hash mismatch, or not GGUF)'
         status_title='Service status'; status_none='No deployed service'
@@ -311,12 +315,32 @@ function Write-JsonNoBom([string]$Path, $Obj) {
 
 function Get-LlmtoolExe {
     $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }
-    foreach ($p in @(
+    $candidates = @(
         (Join-Path $Root ("bin\llm-tool-windows-{0}.exe" -f $arch)),
         (Join-Path $Root 'bin\llm-tool-windows-amd64.exe'),
         (Join-Path $Root 'bin\llm-tool.exe')
-    )) {
+    )
+    foreach ($p in $candidates) {
         if (Test-Path -LiteralPath $p -PathType Leaf) { return $p }
+    }
+    # Source checkout without prebuilt binaries: build once from the project tools script.
+    if (-not $script:LlmtoolBuildTried) {
+        $script:LlmtoolBuildTried = $true
+        $buildScript = Join-Path $ProjectRoot 'tools\build_llmtool.ps1'
+        if (Test-Path -LiteralPath $buildScript -PathType Leaf) {
+            $buildArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $buildScript)
+            if ($NonInteractive -or $DryRun) { $buildArgs += '-NonInteractive' }
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                & powershell @buildArgs 2>&1 | Out-Host
+            } finally {
+                $ErrorActionPreference = $prevEap
+            }
+            foreach ($p in $candidates) {
+                if (Test-Path -LiteralPath $p -PathType Leaf) { return $p }
+            }
+        }
     }
     return $null
 }
@@ -324,6 +348,13 @@ function Get-LlmtoolExe {
 function Read-JsonFile([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
     try { return (Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { return $null }
+}
+
+function Read-Prompt([string]$Prompt) {
+    # Print non-ASCII prompts via Write-Host and keep Read-Host prompt empty:
+    # avoids PSReadLine cursor/line miscalculation on PowerShell 5.1 under chcp 65001.
+    if ($Prompt) { Write-Host ($Prompt.TrimEnd() + ': ') -NoNewline }
+    return (Read-Host)
 }
 
 function Test-PortBusy([int]$Port) {
@@ -518,7 +549,7 @@ function Edit-Plan($currentPlan, [string]$modelPath, [int]$vramMB) {
                     '1' {$ctxVal=8192} '2' {$ctxVal=16384} '3' {$ctxVal=32768}
                     '4' {$ctxVal=65536} '5' {$ctxVal=131072}
                     '6' {
-                        $v = Read-Host '    tokens'
+                        $v = Read-Prompt '    tokens'
                         if ($null -ne $v -and $v.Trim() -match '^\d+$') { $ctxVal = [int]$v.Trim() }
                     }
                 }
@@ -565,7 +596,7 @@ function Get-Plan([string]$ModelPath, [int]$VramMB, [int]$Ctx = 0, [string]$Kv =
 # ============ Interactive prompts ============
 function Ask([string[]]$valid) {
     while ($true) {
-        $in = Read-Host (T 'input_prompt')
+        $in = Read-Prompt (T 'input_prompt')
         if ($null -eq $in) { return 'quit' }
         if ($in -eq 'q') { return 'quit' }
         if ($in -eq 'b') { return 'back' }
@@ -722,39 +753,52 @@ function Ensure-Runtime {
     $rows = @(Read-RuntimeCatalog)
     $llama = $rows | Where-Object { $_.Platform -eq 'windows-x64-cuda' -and $_.Component -eq 'llama' } | Select-Object -First 1
     if (-not $llama) { return $null }
-    Write-Host ('  ' + (T 'runtime_download')) -ForegroundColor Cyan
+    $cuda = $rows | Where-Object { $_.Component -eq 'cudart' -and $_.Platform -eq 'windows-x64-cuda' } | Select-Object -First 1
     $dest = Join-Path $Root $llama.Dest
+    $tag = ([uri]$llama.Url).AbsolutePath -replace '.*/releases/download/([^/]+)/.*$', '$1'
+    $pkgCount = 1; if ($cuda) { $pkgCount = 2 }
+    $mb1 = [math]::Round([double]$llama.Size / 1MB)
+    $totalMB = [math]::Round(([double]$llama.Size + $(if ($cuda) { [double]$cuda.Size } else { 0 })) / 1MB)
+    Write-Host ''
+    Write-Host ('=== {0} ===' -f (T 'runtime_title')) -ForegroundColor Cyan
+    Write-Host (T 'runtime_engine' $tag)
+    Write-Host (T 'runtime_source' "https://github.com/ggml-org/llama.cpp/releases/tag/$tag")
+    Write-Host (T 'runtime_dir' $dest)
+    Write-Host (T 'runtime_files' @($pkgCount, $totalMB))
     [System.IO.Directory]::CreateDirectory($dest) | Out-Null
     # Fixed .part path next to the target enables cross-process resume via curl -C -.
     # Keep .part on incomplete download; delete only after successful extract or failed integrity check.
     $zip = Join-Path $dest ((Split-Path -Leaf $llama.Url) + '.part')
-    if (-not (Download-File $llama.Url $zip)) { Write-Host ('  ' + (T 'download_fail' $llama.Url)); return $null }
-    if ($llama.Size -gt 0 -and ([long]((Get-Item -LiteralPath $zip).Length) - $llama.Size) -ne 0) {
-        Write-Host ('  ' + (T 'verify_fail' $zip)) -ForegroundColor Yellow
+    Write-Host (T 'runtime_pkg' @(1, $pkgCount, (Split-Path -Leaf $llama.Url), $mb1)) -ForegroundColor Cyan
+    if (-not (Download-File $llama.Url $zip)) {
+        Write-Host ('  ' + (T 'download_fail' $llama.Url)) -ForegroundColor Yellow
+        return $null
+    }
+    try {
+        if ($llama.Size -gt 0 -and ([long]((Get-Item -LiteralPath $zip).Length) - $llama.Size) -ne 0) { throw 'size mismatch' }
+        if ($llama.Sha256 -and (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $llama.Sha256) { throw 'sha256 mismatch' }
+        Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force -ErrorAction Stop
+        Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+    } catch {
+        Write-Host ('  ' + (T 'verify_fail' $zip) + ' ' + $_.Exception.Message) -ForegroundColor Yellow
         Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
         return $null
     }
-    if ($llama.Sha256) {
-        $h = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-        if ($h -ne $llama.Sha256) {
-            Write-Host ('  ' + (T 'verify_fail' $zip)) -ForegroundColor Yellow
-            Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
-            return $null
-        }
-    }
-    Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
-    Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
 
-    $cuda = $rows | Where-Object { $_.Component -eq 'cudart' -and $_.Platform -eq 'windows-x64-cuda' } | Select-Object -First 1
     if ($cuda) {
         $zip2 = Join-Path $dest ((Split-Path -Leaf $cuda.Url) + '.part')
+        Write-Host (T 'runtime_pkg' @(2, $pkgCount, (Split-Path -Leaf $cuda.Url), [math]::Round([double]$cuda.Size / 1MB))) -ForegroundColor Cyan
         if (Download-File $cuda.Url $zip2) {
             $ok = $true
-            if ($cuda.Size -gt 0 -and ([long]((Get-Item -LiteralPath $zip2).Length) - $cuda.Size) -ne 0) { $ok = $false }
-            if ($cuda.Sha256) { $ok = $ok -and ((Get-FileHash -LiteralPath $zip2 -Algorithm SHA256).Hash -eq $cuda.Sha256) }
-            if ($ok) { Expand-Archive -LiteralPath $zip2 -DestinationPath $dest -Force }
-            else { Write-Host ('  ' + (T 'verify_fail' $zip2)) -ForegroundColor Yellow }
+            try {
+                if ($cuda.Size -gt 0 -and ([long]((Get-Item -LiteralPath $zip2).Length) - $cuda.Size) -ne 0) { $ok = $false }
+                if ($ok -and $cuda.Sha256 -and (Get-FileHash -LiteralPath $zip2 -Algorithm SHA256).Hash -ne $cuda.Sha256) { $ok = $false }
+                if ($ok) { Expand-Archive -LiteralPath $zip2 -DestinationPath $dest -Force -ErrorAction Stop }
+            } catch { $ok = $false }
             Remove-Item -LiteralPath $zip2 -Force -ErrorAction SilentlyContinue
+            if (-not $ok) { Write-Host ('  ' + (T 'verify_fail' $zip2)) -ForegroundColor Yellow }
+        } else {
+            Write-Host ('  ' + (T 'download_fail' $cuda.Url)) -ForegroundColor Yellow
         }
     }
     $exe = Find-LocalRuntime ''
@@ -872,7 +916,7 @@ function Confirm-PartialUse([string]$Reason) {
     }
     if ($DryRun) { return $true }
     while ($true) {
-        $c = Read-Host $(if ($script:Lang -eq 'en') { 'Continue anyway? Type YES to continue, N or blank to cancel' } else { '仍要强行继续吗？输入 YES 继续；输入 N 或直接回车取消' })
+        $c = Read-Prompt $(if ($script:Lang -eq 'en') { 'Continue anyway? Type YES to continue, N or blank to cancel' } else { '仍要强行继续吗？输入 YES 继续；输入 N 或直接回车取消' })
         if ($null -eq $c) { return $false }
         $t = $c.Trim().ToUpperInvariant()
         if ($t -eq 'YES') { return $true }
@@ -967,7 +1011,7 @@ $ContextOverrideArg = $ContextOverride
                 } else {
                     $promptText = '  {0} (b={1}, q={2})' -f (T 'offline_package_prompt'), (T 'back'), (T 'quit')
                 }
-                $inDir = Read-Host $promptText
+                $inDir = Read-Prompt $promptText
                 if ($null -eq $inDir) { Write-Host ('  ' + (T 'cancelled')); exit 0 }
                 $inDir = $inDir.Trim()
                 if ($inDir -eq 'q') { Write-Host ('  ' + (T 'cancelled')); exit 0 }
@@ -995,7 +1039,11 @@ $ContextOverrideArg = $ContextOverride
     } else { @(Read-ModelCatalog) }
 
     if ($items.Count -eq 0) {
-        Write-Host ('  ' + (T 'model_none')) -ForegroundColor Yellow
+        if (-not (Get-LlmtoolExe)) {
+            Write-Host '  缺少 llm-tool 组件且未能自动构建（需先准备 Go 工具链），无法读取模型列表' -ForegroundColor Red
+        } else {
+            Write-Host ('  ' + (T 'model_none')) -ForegroundColor Yellow
+        }
         if ($NonInteractive) { exit 1 }
         continue deployFlow
     }

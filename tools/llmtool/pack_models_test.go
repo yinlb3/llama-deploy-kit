@@ -90,8 +90,17 @@ func TestPackValidationAndBundle(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(rtSrc, serverName), []byte("dummy-server"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	testBinDir := filepath.Join(tmp, "prebuilt-bin")
+	if err := os.MkdirAll(testBinDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range requiredBinaries {
+		if err := os.WriteFile(filepath.Join(testBinDir, b), []byte("dummy-llm-tool"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	outOK := filepath.Join(tmp, "bundle")
-	if rc := runPack([]string{"--out", outOK, "--runtime-dir", rtSrc, "--models-dir", modelDir, "--models", "Qwen-test"}); rc != 0 {
+	if rc := runPack([]string{"--out", outOK, "--runtime-dir", rtSrc, "--models-dir", modelDir, "--models", "Qwen-test", "--bin-dir", testBinDir}); rc != 0 {
 		t.Fatalf("pack failed unexpectedly rc=%d", rc)
 	}
 	for _, rel := range []string{"START.bat", "start.sh", "README.md", "docs/deployment.md", "docs/acceptance.md", "models/Qwen-test-0.8B-Q4_K_M.gguf", "deploy/deploy.ps1", "deploy/bin/llm-tool-linux-amd64"} {

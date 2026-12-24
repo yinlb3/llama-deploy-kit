@@ -46,6 +46,7 @@
 - 离线包目录提示会显示默认路径（当前包根或项目根），直接回车采用；输入 `b` 返回安装方式，输入 `q` 退出。目录无效时提示并重新询问，不闪退。
 - **`b` 返回层级**：厂商选择或方案确认页按 `b` 直接回到「安装方式」；型号选择按 `b` 回厂商选择；自定义方案按 `b` 回方案确认；多显卡选择按 `b` 回安装方式。
 - 模型列表、稳定排序和厂商分类统一由 Go `llm-tool models` 提供，Windows 与 Unix 分组结果一致（例如小写开头的 `deepseek-...` 也归为 `DeepSeek`）。
+- Windows 优先使用 `deploy/bin/llm-tool-windows-<arch>.exe` 等预编译二进制；源码目录缺失时 `deploy.ps1` 自动调用一次 `tools/build_llmtool.ps1` 构建（`-NonInteractive`/`-DryRun` 下透传 `-NonInteractive`，未找到 Go 工具链则报错；交互模式下构建脚本可引导下载便携 Go 到 `cache/toolchains/go` 或手动指定 `go.exe`）。仍不可用导致模型列表为空时给出明确提示。
 - 每次返回重选会重置所选模型和部分卸载确认状态，不沿用上一次的选择。
 
 ## 4. 静态显存估算（Go `llm-tool plan`）
@@ -63,7 +64,7 @@
 ## 5. 运行时与模型准备、下载校验
 
 - **运行时查找顺序**（离线/非交互只查本地不下载）：离线包目录与项目根下的 `runtime/bundled` → `runtime/<平台>-{cuda,vulkan,cpu}` → `cache/llama-*` 缓存目录 → 递归一层匹配 `llama-server`（兼容 zip 多套一层目录）。Windows 查找 `.exe`。
-- **自动下载**（仅限交互在线模式）：本机无运行时才按 `catalog_runtime.tsv` 下载 `.zip`（Windows）或 `.tar.gz`（Unix）到目标目录下固定的 `<压缩包名>.part`，校验字节大小与 SHA-256 后才解压并删除压缩包。
+- **自动下载**（仅限交互在线模式）：本机无运行时才按 `catalog_runtime.tsv` 下载 `.zip`（Windows）或 `.tar.gz`（Unix）到目标目录下固定的 `<压缩包名>.part`，校验字节大小与 SHA-256 后才解压并删除压缩包。Windows `deploy.ps1` 下载前会打印引擎版本、来源地址、目标目录、压缩包数量与总大小，并逐包显示 `[i/n]` 进度；下载中断保留 `.part` 供续传，校验或解压失败删除该损坏包。
 - **模型准备**（仅交互在线模式下载缺失模型）：按 `hf-mirror.com` → `huggingface.co` 顺序下载到目标文件同目录的固定 `<目标名>.part`（冲突另存为 `<目标名>.catalog.part`），通过 `curl -C -` 断点续传；中断、取消或退出后保留 `.part`，下次在线部署自动接着下载。仅当下载完成但校验失败（GGUF 魔数或大小 ±2% 不符、运行时大小/SHA-256 不符）时删除损坏的 `.part` 重下，校验通过后改名到正式路径（运行时解压后删除 `.part`）。
 - **同名异源保护**：本地已有同名 GGUF 但大小与清单不符时绝不覆盖，提供三个选项：`1` 保留使用本地文件、`2` 下载清单版另存为 `<名称>.catalog`、`b` 返回上级。
 
@@ -106,7 +107,7 @@
 .\deploy\bin\llm-tool.exe pack --out D:\bundle\llama-kit --models "Qwen3.5-0.8B,Qwen3.5-4B" --runtime-dir <llama.cpp目录>
 ```
 
-- `pack` 前置硬校验（任一不满足立即失败且**不写任何文件**）：`--out` 不存在或为空；`deploy/bin` 下 5 个平台 `llm-tool` 二进制齐全；`--runtime-dir` 存在且含 `llama-server`；每个 `--models` 过滤词至少命中一个 GGUF；`--out` 与 `--runtime-dir` 路径互不包含（防递归自复制）。
+- `pack` 前置硬校验（任一不满足立即失败且**不写任何文件**）：`--out` 不存在或为空；二进制目录下 5 个平台 `llm-tool` 文件齐全（默认 `deploy/bin`，可用 `--bin-dir <目录>` 指定其他预编译二进制目录）；`--runtime-dir` 存在且含 `llama-server`；每个 `--models` 过滤词至少命中一个 GGUF；`--out` 与 `--runtime-dir` 路径互不包含（防递归自复制）。
 - 写盘失败自动回滚本次写入的文件（原本不存在的 `--out` 整体删除，原已存在的空目录恢复为空）。复制二进制和 ELF/脚本时自动带上可执行权限，根 `START.bat` 用 CRLF、根 `start.sh` 用 LF。
 - 离线包内布局（文档链接自洽，拷到目标机即可直接看手册）：
 

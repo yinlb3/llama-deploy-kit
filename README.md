@@ -29,7 +29,7 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_llmtool.ps1
 ```
 
-脚本会检查 `gofmt`、跑 5 平台交叉 `go vet` 和单元测试，并把 5 平台二进制生成到 `deploy/bin/`（自动识别 `cache/toolchains/go` 便携 Go，也可传 `-GoExe <go路径>`）。
+脚本会检查 `gofmt`、跑 5 平台交叉 `go vet` 和单元测试，并把 5 平台二进制生成到 `deploy/bin/`（自动识别 `cache/toolchains/go` 便携 Go，也可传 `-GoExe <go路径>`）。未检测到 Go 时，交互模式可选择自动下载便携版 Go 到项目内 `cache/toolchains/go`（不安装系统包、不改 `PATH`）或手动输入 `go.exe` 路径；加 `-NonInteractive` 时缺 Go 直接报错。源码目录未生成 `deploy/bin/` 时直接运行 `deploy/deploy.ps1`，也会自动调用一次该构建脚本。
 
 ## 常用命令
 

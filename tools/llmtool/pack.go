@@ -131,6 +131,7 @@ func runPack(argv []string) int {
 	runtimeDir := fs.String("runtime-dir", "", "Directory containing prebuilt llama-server and libraries")
 	modelsDir := fs.String("models-dir", "", "Directory containing GGUF models (default project models/)")
 	filter := fs.String("models", "", "Comma-separated filename substrings to include (empty = all GGUF files)")
+	binDirFlag := fs.String("bin-dir", "", "Directory containing prebuilt llm-tool binaries (default deploy/bin)")
 	if err := fs.Parse(argv); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -181,7 +182,10 @@ func runPack(argv []string) int {
 		return 1
 	}
 
-	binDir := filepath.Join(deployDir, "bin")
+	binDir := *binDirFlag
+	if binDir == "" {
+		binDir = filepath.Join(deployDir, "bin")
+	}
 	for _, b := range requiredBinaries {
 		if !fileExists(filepath.Join(binDir, b)) {
 			fmt.Fprintln(os.Stderr, "pack missing required prebuilt binary:", filepath.Join(binDir, b))

@@ -1,10 +1,11 @@
-# @author yinlb, kimi-flash, deepseek-flash
+﻿# @author yinlb, kimi-flash, deepseek-flash
 # Rebuild llm-tool binaries for all supported platforms using only Go stdlib.
 # Builds to a staging directory first and syncs deploy/bin only after every
 # platform passes gofmt, cross-platform go vet, unit tests and build.
 
 param(
-    [string]$GoExe = ''
+    [string]$GoExe = '',
+    [switch]$NonInteractive
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,18 +14,85 @@ if (-not $project) { $project = Split-Path -Parent ((Get-Location).Path) }
 $srcDir = Join-Path $project (Join-Path 'tools' 'llmtool')
 $outDir = Join-Path $project (Join-Path 'deploy' 'bin')
 $cacheRoot = Join-Path $project 'cache'
+$toolchainRoot = Join-Path $cacheRoot 'toolchains'
+$localGo = Join-Path $toolchainRoot (Join-Path 'go' (Join-Path 'bin' 'go.exe'))
 
-if (-not $GoExe) {
-    $localGo = Join-Path $cacheRoot (Join-Path 'toolchains' (Join-Path 'go' (Join-Path 'bin' 'go.exe')))
+function Read-Prompt([string]$Prompt) {
+    # Print non-ASCII prompts via Write-Host and keep Read-Host prompt empty.
+    if ($Prompt) { Write-Host ($Prompt.TrimEnd() + ': ') -NoNewline }
+    return (Read-Host)
+}
+
+function Install-PortableGo {
+    param([string]$DestRoot, [string]$ExpectedGoExe)
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $mirror = 'https://golang.google.cn/dl'
+    Write-Host "查询便携版 Go 版本信息：$mirror/?mode=json"
+    try {
+        $resp = Invoke-WebRequest -Uri "$mirror/?mode=json" -UseBasicParsing -TimeoutSec 30
+        $releases = ConvertFrom-Json $resp.Content
+        $ver = $releases[0].version
+        $pkg = @($releases[0].files | Where-Object { $_.os -eq 'windows' -and $_.arch -eq 'amd64' -and $_.kind -eq 'archive' } | Select-Object -First 1)[0]
+        if (-not $pkg -or -not $pkg.filename) { throw '未找到 windows-amd64 zip 包信息' }
+    } catch {
+        Write-Warning ("获取 Go 下载列表失败：{0}" -f $_.Exception.Message)
+        return $null
+    }
+    New-Item -ItemType Directory -Force -Path $DestRoot | Out-Null
+    $zipPath = Join-Path $DestRoot $pkg.filename
+    if (Test-Path -LiteralPath $zipPath) {
+        $zipPath = Join-Path $DestRoot (('{0}-{1}.zip' -f [System.IO.Path]::GetFileNameWithoutExtension($pkg.filename), (Get-Date -Format 'yyyyMMddHHmmss')))
+    }
+    Write-Host ("正在下载 {0} 到 {1} ..." -f $pkg.filename, $zipPath)
+    try {
+        Invoke-WebRequest -Uri "$mirror/$($pkg.filename)" -OutFile $zipPath -UseBasicParsing -TimeoutSec 600
+        Write-Host "正在解压到 $DestRoot ..."
+        Expand-Archive -LiteralPath $zipPath -DestinationPath $DestRoot -Force
+    } catch {
+        Write-Warning ("下载或解压失败：{0}" -f $_.Exception.Message)
+        return $null
+    }
+    if (Test-Path -LiteralPath $ExpectedGoExe -PathType Leaf) { return $ExpectedGoExe }
+    Write-Warning "解压后仍未找到 $ExpectedGoExe"
+    return $null
+}
+
+if ($GoExe -and -not (Test-Path -LiteralPath $GoExe -PathType Leaf)) {
+    throw "指定的 -GoExe 不存在：$GoExe"
+}
+while (-not $GoExe) {
     if (Test-Path -LiteralPath $localGo -PathType Leaf) {
         $GoExe = $localGo
-    } else {
-        $cmd = Get-Command go -ErrorAction SilentlyContinue
-        if ($cmd) { $GoExe = $cmd.Source }
+        break
     }
-}
-if (-not $GoExe -or -not (Test-Path -LiteralPath $GoExe -PathType Leaf)) {
-    throw 'Go toolchain not found. Pass -GoExe <path-to-go.exe> or place portable Go in cache/toolchains/go.'
+    $cmd = Get-Command go -ErrorAction SilentlyContinue
+    if ($cmd) {
+        $GoExe = $cmd.Source
+        break
+    }
+    if ($NonInteractive -or [Console]::IsInputRedirected) {
+        throw '未找到 Go 工具链。请用 -GoExe <go.exe路径> 指定，或预先将便携 Go 放到 cache/toolchains/go。'
+    }
+    Write-Host ''
+    Write-Host '=== 首次运行需准备编译组件：未检测到 Go 工具链 ===' -ForegroundColor Cyan
+    Write-Host '  部署列表程序 llm-tool 需要在本机编译一次，请选择 Go 的获取方式：'
+    Write-Host '  1. 自动下载便携版 Go（仅解压到本项目 cache/toolchains/go，不安装、不改系统 PATH）'
+    Write-Host '  2. 本机已安装 Go，手动输入 go.exe 的完整路径（例如 C:\Program Files\Go\bin\go.exe）'
+    Write-Host '  q. 退出部署'
+    $choice = Read-Prompt '请输入选项编号 (1/2/q)'
+    if ($null -eq $choice -or $choice.Trim() -eq 'q') { throw '已取消，未找到 Go 工具链。' }
+    switch ($choice.Trim()) {
+        '1' { $GoExe = Install-PortableGo -DestRoot $toolchainRoot -ExpectedGoExe $localGo }
+        '2' {
+            $manual = Read-Prompt '请输入 go.exe 完整路径'
+            if ($manual) {
+                $manual = $manual.Trim().Trim('"')
+                if (Test-Path -LiteralPath $manual -PathType Leaf) { $GoExe = $manual }
+                else { Write-Warning "路径不存在：$manual" }
+            }
+        }
+        default { Write-Warning '无效输入，请重新选择。' }
+    }
 }
 $gofmtExe = Join-Path (Split-Path -Parent $GoExe) 'gofmt.exe'
 if (-not (Test-Path -LiteralPath $gofmtExe -PathType Leaf)) {
